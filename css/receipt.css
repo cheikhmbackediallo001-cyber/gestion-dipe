@@ -324,3 +324,15 @@
     display: none !important;
   }
 }
+
+/* Image PNG envoyée sur WhatsApp : mise en page compacte (2 colonnes) pour un format
+   qui tient dans l'écran d'un téléphone */
+.receipt-capture .receipt-info-grid {
+  grid-template-columns: 1fr 1fr !important;
+  gap: 0.6rem 1.25rem !important;
+}
+.receipt-capture .receipt-row {
+  justify-content: flex-start !important;
+  border-bottom: 0 !important;
+  padding: 0.15rem 0 !important;
+}

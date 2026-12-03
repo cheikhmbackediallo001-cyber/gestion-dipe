@@ -288,9 +288,25 @@ const Store = {
    * Mois scolaire correspondant à la date du jour (ex. novembre -> « Novembre »).
    * Hors période scolaire (juillet à septembre), retourne le premier mois de l'année.
    */
+  // Mois choisi par la directrice : retenu sur l'appareil (même après déconnexion)
+  // jusqu'à ce qu'elle en choisisse un autre
+  _selectedMonthKey() {
+    const id = this.data && this.data.school && this.data.school.id ? this.data.school.id : 'demo';
+    return `gp_selected_month_${id}`;
+  },
+
+  setSelectedMonth(monthId) {
+    if (!monthId) return;
+    try { localStorage.setItem(this._selectedMonthKey(), String(monthId)); } catch (e) {}
+  },
+
   getCurrentMonth() {
     const months = this.getMonths();
     if (months.length === 0) return null;
+    let savedId = null;
+    try { savedId = localStorage.getItem(this._selectedMonthKey()); } catch (e) {}
+    const saved = savedId ? months.find(m => String(m.id) === savedId) : null;
+    if (saved) return saved;
     const calendarMonth = new Date().getMonth() + 1;
     return months.find(m => Number(m.month_number) === calendarMonth) || months[0];
   },

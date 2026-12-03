@@ -3154,23 +3154,23 @@ const App = {
 
     if (!receipt) throw new Error("Reçu introuvable.");
 
-    // Récupérer ou créer l'élément du document
-    let docEl = document.querySelector('#receiptModal .receipt-document');
-    let tempContainer = null;
-
-    if (!docEl) {
-      tempContainer = document.createElement('div');
-      tempContainer.id = 'tempReceiptCaptureContainer';
-      tempContainer.style.position = 'fixed';
-      tempContainer.style.left = '-9999px';
-      tempContainer.style.top = '0';
-      tempContainer.style.width = '640px';
-      tempContainer.style.background = '#FFFFFF';
-      tempContainer.style.zIndex = '-9999';
-      tempContainer.innerHTML = this.getReceiptDocumentHtml(paymentId);
-      document.body.appendChild(tempContainer);
-      docEl = tempContainer.querySelector('.receipt-document') || tempContainer;
-    }
+    // Le reçu est toujours mis en page hors écran, dans un cadre de largeur fixe :
+    // l'image a les mêmes proportions (format feuille, qui tient dans l'écran d'un téléphone)
+    // quel que soit l'appareil. Capturé dans la fenêtre étroite d'un téléphone, il devenait très long.
+    const old = document.getElementById('tempReceiptCaptureContainer');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    const tempContainer = document.createElement('div');
+    tempContainer.id = 'tempReceiptCaptureContainer';
+    tempContainer.className = 'receipt-capture';
+    tempContainer.style.position = 'fixed';
+    tempContainer.style.left = '-10000px';
+    tempContainer.style.top = '0';
+    tempContainer.style.width = '600px';
+    tempContainer.style.background = '#FFFFFF';
+    tempContainer.style.zIndex = '-9999';
+    tempContainer.innerHTML = this.getReceiptDocumentHtml(paymentId);
+    document.body.appendChild(tempContainer);
+    const docEl = tempContainer.querySelector('.receipt-document') || tempContainer;
 
     if (typeof html2canvas === 'undefined') {
       throw new Error("Bibliothèque html2canvas non chargée.");
@@ -3184,7 +3184,7 @@ const App = {
       logging: false
     });
 
-    if (tempContainer && tempContainer.parentNode) {
+    if (tempContainer.parentNode) {
       tempContainer.parentNode.removeChild(tempContainer);
     }
 
@@ -3354,14 +3354,13 @@ const App = {
           </p>
           <div class="form-group" style="margin:0;">
             <label class="form-label" for="waParentPhone">Téléphone WhatsApp</label>
-            <input type="tel" id="waParentPhone" data-dictate="phone" class="form-input" inputmode="tel" autocomplete="tel" placeholder="Ex. 77 123 45 67" value="${esc(ctx.rawPhone)}" required>
+            <input type="tel" id="waParentPhone" class="form-input" inputmode="tel" autocomplete="tel" placeholder="Ex. 77 123 45 67" value="${esc(ctx.rawPhone)}" required>
             <div id="waParentPhoneError" class="form-helper" style="color:var(--tone-red); display:none;">Numéro invalide : 9 chiffres (ex. 77 123 45 67) ou format international.</div>
           </div>
           <button type="submit" class="btn btn-whatsapp" style="display:flex; justify-content:center; padding:0.85rem 1rem; font-size:1rem; font-weight:800; white-space:normal;">📲 Ouvrir WhatsApp sur ce numéro</button>
           <button type="button" class="btn btn-secondary btn-sm" id="waParentOtherBtn">Choisir un autre contact (menu de partage)</button>
         </form>
       </div>`;
-    if (window.Dictation) Dictation.enhanceAll(modal);
     modal.querySelector('#waParentForm').addEventListener('submit', (e) => {
       e.preventDefault();
       const input = modal.querySelector('#waParentPhone');
@@ -4232,8 +4231,14 @@ const App = {
     this.navigate('registrations', { preserveFilters: true });
   },
 
-  changeMonth(monthId, showClassView) {
+  // Mois affiché : retenu (même après déconnexion) jusqu'au prochain changement
+  setCurrentMonth(monthId) {
     this.currentMonthId = monthId;
+    Store.setSelectedMonth(monthId);
+  },
+
+  changeMonth(monthId, showClassView) {
+    this.setCurrentMonth(monthId);
     this.renderMonthly(document.getElementById('appViewContent'), { showClassView });
   },
 
@@ -4241,7 +4246,7 @@ const App = {
     const months = Store.getMonths();
     const curIdx = months.findIndex(m => m.id === this.currentMonthId);
     if (curIdx > 0) {
-      this.currentMonthId = months[curIdx - 1].id;
+      this.setCurrentMonth(months[curIdx - 1].id);
       this.renderMonthly(document.getElementById('appViewContent'), { showClassView });
     }
   },
@@ -4250,7 +4255,7 @@ const App = {
     const months = Store.getMonths();
     const curIdx = months.findIndex(m => m.id === this.currentMonthId);
     if (curIdx >= 0 && curIdx < months.length - 1) {
-      this.currentMonthId = months[curIdx + 1].id;
+      this.setCurrentMonth(months[curIdx + 1].id);
       this.renderMonthly(document.getElementById('appViewContent'), { showClassView });
     }
   },
@@ -4261,7 +4266,7 @@ const App = {
   },
 
   openMonthDetail(monthId) {
-    this.currentMonthId = monthId;
+    this.setCurrentMonth(monthId);
     this.navigate('monthly', { showClassView: true });
   },
 
