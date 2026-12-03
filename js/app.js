@@ -3132,12 +3132,11 @@ const App = {
       <div class="receipt-actions-toolbar no-print" style="margin-top:1.5rem; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
         <div class="receipt-actions-group" style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center;">
           <button class="btn btn-whatsapp btn-sm" onclick="App.shareReceiptPNG('${targetId}')" title="Envoyer le reçu en image PNG au parent sur WhatsApp" style="background:#25D366; color:#FFFFFF; border:none; font-weight:700; padding:0.5rem 0.85rem; border-radius:8px; display:inline-flex; align-items:center; gap:0.4rem; box-shadow:0 2px 6px rgba(37, 211, 102, 0.3);">
-            <span>📲 Envoyer l'image du reçu (WhatsApp)</span>
+            <span>📲 Envoyer le reçu au parent (WhatsApp)</span>
           </button>
-          ${this._receiptShareContext(targetId) && this._receiptShareContext(targetId).waPhone ? `
-          <button class="btn btn-secondary btn-sm" onclick="App.openParentChatWithImage('${targetId}')" title="Ouvrir la discussion WhatsApp du parent (si le parent n'est pas dans vos contacts) ; l'image du reçu est enregistrée dans la galerie pour la joindre" style="padding:0.5rem 0.85rem; border-radius:8px;">
-            <span>💬 Discussion du parent</span>
-          </button>` : ''}
+          <button class="btn btn-secondary btn-sm" onclick="App._shareReceiptSystem('${targetId}')" title="Envoyer l'image du reçu à un autre contact par le menu de partage" style="padding:0.5rem 0.85rem; border-radius:8px;">
+            <span>↗️ Autre contact</span>
+          </button>
           <button class="btn btn-primary btn-sm btn-navy" onclick="App.downloadReceiptPNG('${targetId}')" title="Télécharger l'image PNG haute définition" style="font-weight:700; padding:0.5rem 0.85rem; border-radius:8px; display:inline-flex; align-items:center; gap:0.4rem;">
             <span>📥 Télécharger l'image PNG</span>
           </button>
@@ -3335,54 +3334,102 @@ const App = {
     try { return !!(navigator.canShare && navigator.share && navigator.canShare({ files: [file] })); } catch (e) { return false; }
   },
 
-  // Bouton « WhatsApp » des reçus et des listes : le reçu part en IMAGE PNG (aucun message texte).
-  // Téléphone : menu de partage avec l'image → WhatsApp → le parent.
-  // Ordinateur (pas de partage de fichiers) : image copiée + enregistrée, discussion du parent ouverte.
+  // Bouton « WhatsApp » des reçus et des listes : ouvre DIRECTEMENT la discussion du parent
+  // (numéro de la fiche de l'élève), sans aucun texte. L'image PNG du reçu est copiée juste avant
+  // (à coller dans la discussion) et enregistrée sur l'appareil (📎 → Galerie).
+  // Un lien WhatsApp ne peut pas porter d'image : c'est la seule façon d'avoir les deux.
   async shareReceiptPNG(paymentId) {
     const ctx = this._receiptShareContext(paymentId);
     if (!ctx) {
       this.showToast("Reçu introuvable.", "warning");
       return;
     }
-    let img;
+    if (!ctx.waPhone) return this.openWhatsAppNumberModal(paymentId);   // numéro demandé une seule fois
+    if (!this._waGuideSeen()) return this.openWhatsAppGuide(paymentId, ctx.waPhone);
+    await this._sendReceiptToParent(paymentId, ctx.waPhone);
+  },
+
+  async _sendReceiptToParent(paymentId, phone) {
+    let img = null;
     try {
       img = await this._getReceiptImage(paymentId);
     } catch (err) {
-      console.error('[WhatsApp] Image du reçu:', err);
-      this.showToast("Impossible de préparer l'image du reçu : " + (err && err.message ? err.message : 'erreur inconnue'), "danger");
-      return;
+      console.warn('[WhatsApp] Image du reçu:', err);
     }
-    if (this._canShareFiles(img.file)) {
-      try {
-        await navigator.share({ files: [img.file] });
-        this.showToast("✓ Image du reçu envoyée.", "success");
-      } catch (err) {
-        if (err && err.name === 'AbortError') return;          // partage annulé par l'utilisateur
-        if (err && err.name === 'NotAllowedError') {
-          // L'image a mis trop de temps à se préparer : elle est prête maintenant, un nouvel appui suffit
-          this.viewReceipt(paymentId);
-          this.showToast("Image du reçu prête : appuyez encore sur « Envoyer l'image du reçu ».", "info");
-          return;
-        }
-        console.warn('[WhatsApp] Partage:', err);
-        await this._saveReceiptImage(paymentId);
-      }
-      return;
+    let copied = false;
+    if (img) {
+      copied = await this._copyReceiptImage(img.blob);     // avant d'ouvrir WhatsApp (la page doit être active)
+      this._downloadBlob(img.blob, img.filename);
     }
-    if (ctx.waPhone) {
-      this._openWhatsAppChat(ctx.waPhone, '');
-      await this._saveReceiptImage(paymentId);
-      return;
-    }
-    this.openWhatsAppNumberModal(paymentId);                // ordinateur, numéro inconnu : demandé une fois
+    this._openWhatsAppChat(phone, '');
+    if (!img) this.showToast("Discussion du parent ouverte, mais l'image du reçu n'a pas pu être préparée.", "warning");
+    else this.showToast(copied
+      ? "✓ Image du reçu copiée : dans la discussion, appui long → Coller (Ctrl+V sur ordinateur), puis Envoyer."
+      : "✓ Image du reçu enregistrée : dans la discussion, 📎 → Galerie → l'image du reçu.", "success");
   },
 
-  // Parent absent des contacts : on ouvre sa discussion et l'image est enregistrée pour la joindre
-  openParentChatWithImage(paymentId) {
-    const ctx = this._receiptShareContext(paymentId);
-    if (!ctx || !ctx.waPhone) return this.openWhatsAppNumberModal(paymentId);
-    this._openWhatsAppChat(ctx.waPhone, '');               // pendant l'appui
-    this._saveReceiptImage(paymentId, "✓ Image du reçu enregistrée : dans la discussion, 📎 → Galerie pour l'envoyer.");
+  async _copyReceiptImage(blob) {
+    if (!(navigator.clipboard && navigator.clipboard.write && window.ClipboardItem)) return false;
+    try {
+      await Promise.race([
+        navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('délai')), 1500))
+      ]);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  },
+
+  _downloadBlob(blob, filename) {
+    try {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { if (a.parentNode) a.parentNode.removeChild(a); URL.revokeObjectURL(url); }, 1500);
+    } catch (e) {}
+  },
+
+  _waGuideSeen() {
+    try { return localStorage.getItem('gp_wa_receipt_guide') === '1'; } catch (e) { return true; }
+  },
+
+  // Explication affichée une seule fois, à la première utilisation
+  openWhatsAppGuide(paymentId, phone) {
+    let modal = document.getElementById('waGuideModal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'waGuideModal';
+      modal.className = 'modal-backdrop';
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+      modal.setAttribute('aria-labelledby', 'waGuideTitle');
+      document.body.appendChild(modal);
+    }
+    modal.innerHTML = `
+      <div class="modal-container" style="max-width:440px;">
+        <div class="modal-header">
+          <h2 class="modal-title" id="waGuideTitle">Envoyer le reçu en image</h2>
+          <button type="button" class="modal-close-btn" aria-label="Fermer">✕</button>
+        </div>
+        <div class="modal-body" style="display:grid; gap:0.9rem;">
+          <ol style="margin:0; padding-left:1.2rem; display:grid; gap:0.55rem; font-size:var(--text-sm); line-height:1.5;">
+            <li>WhatsApp s'ouvre <strong>directement sur la discussion du parent</strong>.</li>
+            <li>L'image du reçu est <strong>déjà copiée</strong> : appui long dans la zone de message → <strong>Coller</strong> (ou touchez l'image proposée par le clavier), puis Envoyer.</li>
+            <li>Si « Coller » n'apparaît pas : <strong>📎 → Galerie</strong> → l'image du reçu (elle vient d'être enregistrée).</li>
+          </ol>
+          <button type="button" class="btn btn-whatsapp" id="waGuideGo" style="display:flex; justify-content:center; padding:0.85rem 1rem; font-size:1rem; font-weight:800; white-space:normal;">📲 Compris, ouvrir WhatsApp</button>
+        </div>
+      </div>`;
+    modal.querySelector('#waGuideGo').addEventListener('click', () => {
+      try { localStorage.setItem('gp_wa_receipt_guide', '1'); } catch (e) {}
+      modal.classList.remove('is-open');
+      this._sendReceiptToParent(paymentId, phone);
+    });
+    modal.classList.add('is-open');
   },
 
   shareWhatsApp(paymentId) {
@@ -3441,9 +3488,9 @@ const App = {
           console.warn('[WhatsApp] Enregistrement du numéro:', err);
         }
       }
-      this._openWhatsAppChat(phone, '');            // pendant l'appui sur le bouton
-      this.closeAllModals();
-      this._saveReceiptImage(paymentId);
+      modal.classList.remove('is-open');
+      if (!this._waGuideSeen()) return this.openWhatsAppGuide(paymentId, phone);
+      this._sendReceiptToParent(paymentId, phone);  // pendant l'appui sur le bouton
     });
     modal.querySelector('#waParentOtherBtn').addEventListener('click', () => {
       this.closeAllModals();
